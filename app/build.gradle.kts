@@ -17,6 +17,24 @@ android {
         versionName = "1.0.$buildNumber"
     }
 
+    signingConfigs {
+        create("release") {
+            val storePath = System.getenv("MIXANI_KEYSTORE_FILE")
+            if (!storePath.isNullOrBlank()) {
+                storeFile = file(storePath)
+                storePassword = System.getenv("MIXANI_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("MIXANI_KEY_ALIAS")
+                keyPassword = System.getenv("MIXANI_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfig = signingConfigs.getByName("release")
+        }
+    }
+
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
