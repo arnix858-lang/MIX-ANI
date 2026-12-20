@@ -97,7 +97,7 @@ class KodikStreamResolver {
         val firstLink = links.optJSONArray(selected.toString())?.optJSONObject(0)?.optString("src").orEmpty()
         if (firstLink.isBlank()) throw IllegalStateException("Kodik не вернул адрес HLS.")
         val decoded = if (firstLink.contains("mp4:hls:manifest")) firstLink else decodeKodikUrl(firstLink)
-        val base = decoded.substringBeforeLast("/") + "/"
+        val base = decoded.removePrefix("https:").removePrefix("http:").substringBeforeLast("/") + "/"
         return "https:$base${selected}.mp4:hls:manifest.m3u8"
     }
 
