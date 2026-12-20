@@ -75,7 +75,7 @@ fun MixAniApp(tokenStore: TokenStore) {
     val scope = rememberCoroutineScope()
     val api = remember { KodikApi() }
 
-    fun openPlayer(url: String) {
+    fun openPlayer(url: String, episodeNumber: Int = 0) {
         if (url.isBlank()) { error = "Ссылка на серию отсутствует."; return }
         selectedUrl = null
         resolvingStream = true
@@ -89,7 +89,7 @@ fun MixAniApp(tokenStore: TokenStore) {
         }
         scope.launch {
             try {
-                selectedUrl = KodikStreamResolver().resolve(url)
+                selectedUrl = KodikStreamResolver().resolve(url, episodeNumber)
                 playerStatus = ""
             } catch (e: Exception) {
                 playerStatus = e.message ?: "Не удалось получить прямой поток."
@@ -194,7 +194,7 @@ fun MixAniApp(tokenStore: TokenStore) {
                                     TextButton(onClick = { openPlayer(season.link.ifBlank { anime.link }) }) { Text("Открыть сезон") }
                                 } else {
                                     season.episodes.forEach { episode ->
-                                        Row(Modifier.fillMaxWidth().clickable { openPlayer(episode.link) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Row(Modifier.fillMaxWidth().clickable { openPlayer(episode.link, episode.number.toIntOrNull() ?: 0) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                             Column(Modifier.weight(1f)) {
                                                 Text("Серия ${episode.number}", fontWeight = FontWeight.SemiBold)
                                                 if (episode.title != "Серия ${episode.number}") Text(episode.title, color = Color.LightGray, fontSize = 12.sp)
