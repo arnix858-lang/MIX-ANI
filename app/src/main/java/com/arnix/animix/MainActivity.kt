@@ -1,7 +1,12 @@
 package com.arnix.animix
 
+import android.annotation.SuppressLint
 import android.os.Bundle
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,7 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -22,8 +29,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Bg = Color(0xFF0B0D14)
 private val Panel = Color(0xFF171B28)
@@ -39,6 +49,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun MixAniApp(tokenStore: TokenStore) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val prefs = remember { context.getSharedPreferences("mix_ani_data", android.content.Context.MODE_PRIVATE) }
     var query by remember { mutableStateOf("") }
     var token by remember { mutableStateOf(tokenStore.getToken()) }
     var showSettings by remember { mutableStateOf(false) }
@@ -46,149 +58,192 @@ fun MixAniApp(tokenStore: TokenStore) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var searched by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf("home") }
+    var selectedAnime by remember { mutableStateOf<KodikAnime?>(null) }
+    var selectedUrl by remember { mutableStateOf<String?>(null) }
+    var favorites by remember { mutableStateOf(loadSaved(prefs, "favorites")) }
+    var history by remember { mutableStateOf(loadSaved(prefs, "history")) }
     val scope = rememberCoroutineScope()
     val api = remember { KodikApi() }
 
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = Accent, background = Bg, surface = Panel,
-        onBackground = Color.White, onSurface = Color.White
-    )) {
-        Scaffold(
-            containerColor = Bg,
-            topBar = {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("MIX-ANI", color = Accent, fontSize = 28.sp, fontWeight = FontWeight.Black)
-                        Text("Ваш мир аниме", color = Color.LightGray, fontSize = 13.sp)
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Настройки")
-                    }
+    fun openPlayer(url: String) {
+        if (url.isBlank()) { error = "Ссылка на серию отсутствует."; return }
+        selectedUrl = if (url.startsWith("//")) "https:$url" else url
+        page = "player"
+        val anime = selectedAnime
+        if (anime != null) {
+            val updated = (listOf(anime.id) + history.filterNot { it == anime.id }).take(30)
+            history = updated
+            prefs.edit().putString("history", JSONArray(updated).toString()).apply()
+        }
+    }
+
+    fun runSearch(text: String) {
+        if (token.isBlank()) { showSettings = true; return }
+        if (text.isBlank()) { error = "Введите название аниме."; return }
+        loading = true; error = ""; searched = true
+        scope.launch {
+            try {
+                results = api.search(token, text)
+                if (results.isEmpty()) error = "Ничего не найдено."
+            } catch (e: Exception) {
+                error = e.message ?: "Не удалось выполнить поиск."
+                results = emptyList()
+            } finally { loading = false }
+        }
+    }
+
+    BackHandler(enabled = page != "home") {
+        when (page) {
+            "player" -> page = "details"
+            "details" -> { page = "home"; selectedAnime = null }
+            else -> page = "home"
+        }
+    }
+
+    MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Bg, surface = Panel, onBackground = Color.White, onSurface = Color.White)) {
+        Scaffold(containerColor = Bg, topBar = {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (page != "home") IconButton(onClick = {
+                    when (page) { "player" -> page = "details"; else -> { page = "home"; selectedAnime = null } }
+                }) { Icon(Icons.Default.ArrowBack, "Назад") }
+                Column(Modifier.weight(1f)) {
+                    Text("MIX-ANI", color = Accent, fontSize = 27.sp, fontWeight = FontWeight.Black)
+                    Text(when(page) { "details" -> "Информация об аниме"; "player" -> "Просмотр"; "favorites" -> "Избранное"; "history" -> "История"; else -> "Ваш мир аниме" }, color = Color.LightGray, fontSize = 12.sp)
                 }
-            },
-            bottomBar = {
+                IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Настройки") }
+            }
+        }, bottomBar = {
+            if (page == "home" || page == "favorites" || page == "history") {
                 NavigationBar(containerColor = Panel) {
-                    NavigationBarItem(selected = true, onClick = { }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("Главная") })
-                    NavigationBarItem(selected = false, onClick = { }, icon = { Icon(Icons.Default.Search, null) }, label = { Text("Поиск") })
-                    NavigationBarItem(selected = false, onClick = { }, icon = { Icon(Icons.Default.Favorite, null) }, label = { Text("Избранное") })
+                    NavigationBarItem(selected = page == "home", onClick = { page = "home" }, icon = { Icon(Icons.Default.Home, null) }, label = { Text("Главная") })
+                    NavigationBarItem(selected = page == "favorites", onClick = { page = "favorites" }, icon = { Icon(Icons.Default.Favorite, null) }, label = { Text("Избранное") })
+                    NavigationBarItem(selected = page == "history", onClick = { page = "history" }, icon = { Icon(Icons.Default.Search, null) }, label = { Text("История") })
                 }
             }
-        ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp)) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Название аниме...") },
-                    leadingIcon = { Icon(Icons.Default.Search, null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Accent, unfocusedBorderColor = Color.DarkGray)
-                )
-                Spacer(Modifier.height(10.dp))
-                Button(
-                    onClick = {
-                        if (token.isBlank()) {
-                            showSettings = true
-                        } else {
-                            loading = true
-                            error = ""
-                            searched = true
-                            scope.launch {
-                                try {
-                                    results = api.search(token, query)
-                                    if (results.isEmpty()) error = "Ничего не найдено."
-                                } catch (e: Exception) {
-                                    error = e.message ?: "Не удалось выполнить поиск."
-                                    results = emptyList()
-                                } finally {
-                                    loading = false
+        }) { padding ->
+            Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
+                when (page) {
+                    "player" -> {
+                        Text("Если Kodik не открывает видео, это может зависеть от доступности плеера или региона.", color = Color.LightGray, fontSize = 12.sp)
+                        selectedUrl?.let { PlayerWebView(it) }
+                    }
+                    "details" -> selectedAnime?.let { anime ->
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            item {
+                                if (anime.screenshot.isNotBlank()) AsyncImage(model = anime.screenshot, contentDescription = null, modifier = Modifier.fillMaxWidth().height(190.dp))
+                                Text(anime.title, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                                Text(listOf(anime.originalTitle, anime.year, anime.translation, anime.episodesCount.takeIf { it.isNotBlank() }?.let { "$it серий" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" • "), color = Accent)
+                                Text("Тип: ${anime.type}", color = Color.LightGray)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = {
+                                        val updated = if (anime.id in favorites) favorites - anime.id else favorites + anime.id
+                                        favorites = updated
+                                        prefs.edit().putString("favorites", JSONArray(updated).toString()).apply()
+                                    }, colors = ButtonDefaults.buttonColors(containerColor = Accent)) {
+                                        Icon(if (anime.id in favorites) Icons.Default.Favorite else Icons.Default.FavoriteBorder, null)
+                                        Spacer(Modifier.width(6.dp)); Text(if (anime.id in favorites) "В избранном" else "В избранное")
+                                    }
+                                    OutlinedButton(onClick = { openPlayer(anime.link) }) { Text("Открыть плеер") }
+                                }
+                                Text("Озвучка: ${anime.translation.ifBlank { "не указана" }}", fontWeight = FontWeight.SemiBold)
+                                Text("Сезоны и серии", fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (anime.seasons.isEmpty()) item {
+                                Text("Список серий Kodik не вернул. Можно открыть страницу плеера целиком.", color = Color.LightGray)
+                            }
+                            items(anime.seasons) { season ->
+                                Text("Сезон ${season.number}", color = Accent, fontWeight = FontWeight.Bold)
+                                if (season.episodes.isEmpty()) {
+                                    TextButton(onClick = { openPlayer(season.link.ifBlank { anime.link }) }) { Text("Открыть сезон") }
+                                } else {
+                                    season.episodes.forEach { episode ->
+                                        Row(Modifier.fillMaxWidth().clickable { openPlayer(episode.link) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text("Серия ${episode.number}", fontWeight = FontWeight.SemiBold)
+                                                if (episode.title != "Серия ${episode.number}") Text(episode.title, color = Color.LightGray, fontSize = 12.sp)
+                                            }
+                                            Text("Смотреть  ›", color = Accent)
+                                        }
+                                        HorizontalDivider(color = Color.DarkGray)
+                                    }
                                 }
                             }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = Accent)
-                ) { Text("Найти аниме") }
-
-                Spacer(Modifier.height(18.dp))
-                Text(if (searched) "Результаты поиска" else "Поиск аниме в Kodik", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(10.dp))
-                if (loading) {
-                    Box(Modifier.fillMaxWidth().padding(30.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Accent)
                     }
-                } else if (error.isNotBlank()) {
-                    Text(error, color = Color(0xFFFF8A80), modifier = Modifier.padding(vertical = 12.dp))
-                } else if (!searched) {
-                    Text("Введите название аниме. Для поиска сначала добавьте свой токен Kodik в настройках.", color = Color.LightGray)
-                }
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(results) { anime -> AnimeCard(anime) }
+                    "favorites", "history" -> {
+                        val ids = if (page == "favorites") favorites else history
+                        val saved = results.filter { it.id in ids }
+                        if (saved.isEmpty()) Text(if (page == "favorites") "Избранное пока пусто. Найдите аниме и добавьте его сюда." else "История просмотра пока пуста.", color = Color.LightGray)
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(saved) { anime -> AnimeCard(anime) { selectedAnime = anime; page = "details" } }
+                        }
+                    }
+                    else -> {
+                        OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), placeholder = { Text("Название аниме...") }, leadingIcon = { Icon(Icons.Default.Search, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
+                        Spacer(Modifier.height(8.dp))
+                        Button(onClick = { runSearch(query) }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent)) { Text("Найти аниме") }
+                        Spacer(Modifier.height(16.dp))
+                        Text(if (searched) "Результаты поиска" else "Каталог и поиск", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        if (loading) Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Accent) }
+                        if (error.isNotBlank()) Text(error, color = Color(0xFFFF8A80), modifier = Modifier.padding(vertical = 8.dp))
+                        if (!searched) Text("Введите название. Для поиска добавьте личный API-токен Kodik в настройках.", color = Color.LightGray)
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            items(results) { anime -> AnimeCard(anime) { selectedAnime = anime; page = "details" } }
+                        }
+                    }
                 }
             }
         }
 
         if (showSettings) {
             var editedToken by remember { mutableStateOf(token) }
-            AlertDialog(
-                onDismissRequest = { showSettings = false },
-                title = { Text("Настройки Kodik") },
-                text = {
-                    Column {
-                        Text("Введите свой API-токен Kodik. Он будет сохранён в зашифрованном локальном хранилище и не попадёт в GitHub.")
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = editedToken,
-                            onValueChange = { editedToken = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("API-токен") },
-                            singleLine = true
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        tokenStore.saveToken(editedToken)
-                        token = editedToken.trim()
-                        showSettings = false
-                    }) { Text("Сохранить") }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showSettings = false }) { Text("Отмена") }
+            AlertDialog(onDismissRequest = { showSettings = false }, title = { Text("Настройки Kodik") }, text = {
+                Column {
+                    Text("Личный API-токен сохраняется локально в зашифрованном хранилище.")
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = editedToken, onValueChange = { editedToken = it }, label = { Text("API-токен") }, singleLine = true)
                 }
-            )
+            }, confirmButton = { TextButton(onClick = { tokenStore.saveToken(editedToken); token = editedToken.trim(); showSettings = false }) { Text("Сохранить") } },
+                dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Отмена") } })
         }
     }
 }
 
 @Composable
-fun AnimeCard(anime: KodikAnime) {
-    Row(
-        Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(18.dp)).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (anime.screenshot.isNotBlank()) {
-            AsyncImage(
-                model = anime.screenshot,
-                contentDescription = anime.title,
-                modifier = Modifier.size(width = 88.dp, height = 116.dp)
-            )
-        } else {
-            Box(Modifier.size(width = 88.dp, height = 116.dp).background(Color(0xFF302747), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                Text("ANI", color = Accent, fontWeight = FontWeight.Black, fontSize = 20.sp)
-            }
-        }
-        Spacer(Modifier.width(14.dp))
+fun AnimeCard(anime: KodikAnime, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(11.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (anime.screenshot.isNotBlank()) AsyncImage(model = anime.screenshot, contentDescription = anime.title, modifier = Modifier.size(88.dp, 116.dp))
+        else Box(Modifier.size(88.dp, 116.dp).background(Color(0xFF302747), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { Text("ANI", color = Accent, fontWeight = FontWeight.Black, fontSize = 20.sp) }
+        Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(anime.title, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             if (anime.originalTitle.isNotBlank()) Text(anime.originalTitle, color = Color.LightGray, fontSize = 12.sp)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(5.dp))
             Text(listOf(anime.year, anime.translation, anime.episodesCount.takeIf { it.isNotBlank() }?.let { "$it серий" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" • "), color = Accent, fontSize = 12.sp)
             Text(anime.type, color = Color.Gray, fontSize = 11.sp)
+            Text("Подробнее  ›", color = Accent, fontSize = 12.sp)
         }
     }
 }
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun PlayerWebView(url: String) {
+    AndroidView(factory = { ctx ->
+        WebView(ctx).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.mediaPlaybackRequiresUserGesture = false
+            webChromeClient = WebChromeClient()
+            webViewClient = WebViewClient()
+            setBackgroundColor(android.graphics.Color.BLACK)
+            loadUrl(url)
+        }
+    }, update = { view -> if (view.tag != url) { view.tag = url; view.loadUrl(url) } }, modifier = Modifier.fillMaxSize())
+}
+
+private fun loadSaved(prefs: android.content.SharedPreferences, key: String): List<String> = try {
+    val array = JSONArray(prefs.getString(key, "[]"))
+    List(array.length()) { array.getString(it) }
+} catch (_: Exception) { emptyList() }
