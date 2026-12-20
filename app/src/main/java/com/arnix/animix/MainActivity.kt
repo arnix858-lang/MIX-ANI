@@ -53,7 +53,9 @@ fun MixAniApp(tokenStore: TokenStore) {
     val prefs = remember { context.getSharedPreferences("mix_ani_data", android.content.Context.MODE_PRIVATE) }
     var query by remember { mutableStateOf("") }
     var token by remember { mutableStateOf(tokenStore.getToken()) }
-    var showSettings by remember { mutableStateOf(false) }\n    var updateStatus by remember { mutableStateOf("Обновления проверяются через GitHub Releases.") }\n    var updating by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf("Обновления проверяются через GitHub Releases.") }
+    var updating by remember { mutableStateOf(false) }
     var results by remember { mutableStateOf(loadAnimeCache(prefs)) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -205,7 +207,26 @@ fun MixAniApp(tokenStore: TokenStore) {
                 Column {
                     Text("Личный API-токен сохраняется локально в зашифрованном хранилище.")
                     Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(value = editedToken, onValueChange = { editedToken = it }, label = { Text("API-токен") }, singleLine = true)\n                    Spacer(Modifier.height(14.dp))\n                    TextButton(enabled = !updating, onClick = {\n                        updating = true\n                        updateStatus = "Проверяю обновления..."\n                        scope.launch {\n                            try {\n                                val updater = AppUpdater()\n                                val update = updater.findUpdate(context)\n                                if (update == null) updateStatus = "У Вас установлена последняя версия."\n                                else {\n                                    updateStatus = "Найдена версия ${update.tag}. Загружаю APK..."\n                                    updater.downloadAndInstall(context, update)\n                                    updateStatus = "APK загружен. Подтвердите установку Android."\n                                }\n                            } catch (e: Exception) { updateStatus = e.message ?: "Не удалось проверить обновления." }\n                            finally { updating = false }\n                        }\n                    }) { if (updating) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("Проверить обновления") }\n                    Text(updateStatus, color = Color.LightGray, fontSize = 12.sp)
+                    OutlinedTextField(value = editedToken, onValueChange = { editedToken = it }, label = { Text("API-токен") }, singleLine = true)
+                    Spacer(Modifier.height(14.dp))
+                    TextButton(enabled = !updating, onClick = {
+                        updating = true
+                        updateStatus = "Проверяю обновления..."
+                        scope.launch {
+                            try {
+                                val updater = AppUpdater()
+                                val update = updater.findUpdate(context)
+                                if (update == null) updateStatus = "У Вас установлена последняя версия."
+                                else {
+                                    updateStatus = "Найдена версия ${update.tag}. Загружаю APK..."
+                                    updater.downloadAndInstall(context, update)
+                                    updateStatus = "APK загружен. Подтвердите установку Android."
+                                }
+                            } catch (e: Exception) { updateStatus = e.message ?: "Не удалось проверить обновления." }
+                            finally { updating = false }
+                        }
+                    }) { if (updating) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Text("Проверить обновления") }
+                    Text(updateStatus, color = Color.LightGray, fontSize = 12.sp)
                 }
             }, confirmButton = { TextButton(onClick = { tokenStore.saveToken(editedToken); token = editedToken.trim(); showSettings = false }) { Text("Сохранить") } },
                 dismissButton = { TextButton(onClick = { showSettings = false }) { Text("Отмена") } })
