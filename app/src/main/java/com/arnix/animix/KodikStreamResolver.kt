@@ -7,7 +7,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import org.jsoup.Jsoup
-import java.util.Base64
+import android.util.Base64
 import java.util.concurrent.TimeUnit
 
 /** Kotlin adaptation of the Kodik flow used by YaNesyTortiK/AnimeParsers. */
@@ -117,12 +117,19 @@ class KodikStreamResolver {
         val marker = script.indexOf("$.ajax")
         val end = script.indexOf("cache:!1", marker.coerceAtLeast(0))
         if (marker < 0 || end < 0) throw IllegalStateException("Kodik: не найден адрес запроса видеопотока в JS.")
-        val fragment = script.substring(marker, end)
-        val encoded = Regex("""['"]([A-Za-z0-9+/=]{12,})['"]""")
-            .findAll(fragment).lastOrNull()?.groupValues?.get(1)
-            ?: throw IllegalStateException("Kodik: не удалось извлечь адрес API из JS.")
-        return try { String(Base64.getDecoder().decode(encoded)) }
-        catch (_: Exception) { throw IllegalStateException("Kodik: адрес API имеет неизвестную кодировку.") }
+        // Keep the same extraction offsets as the reference AnimeParsers implementation:
+        // the endpoint is the base64 value immediately after $.ajax.
+        val encodedStart = marker + 30
+        val encodedEnd = end - 3
+        if (encodedStart < 0 || encodedEnd <= encodedStart || encodedEnd > script.length) {
+            throw IllegalStateException("Kodik: некорректный фрагмент адреса API в JS.")
+        }
+        val encoded = script.substring(encodedStart, encodedEnd).trim().trim('"', '\\'', ' ')
+        return try {
+            String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
+        } catch (_: Exception) {
+            throw IllegalStateException("Kodik: адрес API имеет неизвестную кодировку.")
+        }
     }
 
     private fun decodeKodikUrl(value: String): String {
