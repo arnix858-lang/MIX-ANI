@@ -54,7 +54,7 @@ fun MixAniApp(tokenStore: TokenStore) {
     var query by remember { mutableStateOf("") }
     var token by remember { mutableStateOf(tokenStore.getToken()) }
     var showSettings by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<KodikAnime>>(emptyList()) }
+    var results by remember { mutableStateOf(loadAnimeCache(prefs)) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var searched by remember { mutableStateOf(false) }
@@ -85,6 +85,7 @@ fun MixAniApp(tokenStore: TokenStore) {
         scope.launch {
             try {
                 results = api.search(token, text)
+                saveAnimeCache(prefs, results)
                 if (results.isEmpty()) error = "Ничего не найдено."
             } catch (e: Exception) {
                 error = e.message ?: "Не удалось выполнить поиск."
@@ -246,4 +247,48 @@ fun PlayerWebView(url: String) {
 private fun loadSaved(prefs: android.content.SharedPreferences, key: String): List<String> = try {
     val array = JSONArray(prefs.getString(key, "[]"))
     List(array.length()) { array.getString(it) }
+} catch (_: Exception) { emptyList() }
+
+private fun saveAnimeCache(prefs: android.content.SharedPreferences, items: List<KodikAnime>) {
+    val array = JSONArray()
+    items.forEach { anime ->
+        val seasons = JSONArray()
+        anime.seasons.forEach { season ->
+            val episodes = JSONArray()
+            season.episodes.forEach { ep ->
+                episodes.put(JSONObject().put("number", ep.number).put("title", ep.title).put("link", ep.link).put("screenshot", ep.screenshot))
+            }
+            seasons.put(JSONObject().put("number", season.number).put("link", season.link).put("episodes", episodes))
+        }
+        array.put(JSONObject().put("id", anime.id).put("title", anime.title).put("originalTitle", anime.originalTitle)
+            .put("type", anime.type).put("link", anime.link).put("year", anime.year).put("translation", anime.translation)
+            .put("episodesCount", anime.episodesCount).put("screenshot", anime.screenshot).put("seasons", seasons))
+    }
+    prefs.edit().putString("anime_cache", array.toString()).apply()
+}
+
+private fun loadAnimeCache(prefs: android.content.SharedPreferences): List<KodikAnime> = try {
+    val array = JSONArray(prefs.getString("anime_cache", "[]"))
+    buildList {
+        for (i in 0 until array.length()) {
+            val obj = array.getJSONObject(i)
+            val seasonsJson = obj.optJSONArray("seasons") ?: JSONArray()
+            val seasons = buildList {
+                for (s in 0 until seasonsJson.length()) {
+                    val so = seasonsJson.getJSONObject(s)
+                    val eps = so.optJSONArray("episodes") ?: JSONArray()
+                    val episodes = buildList {
+                        for (e in 0 until eps.length()) {
+                            val ep = eps.getJSONObject(e)
+                            add(KodikEpisode(ep.optString("number"), ep.optString("title"), ep.optString("link"), ep.optString("screenshot")))
+                        }
+                    }
+                    add(KodikSeason(so.optString("number"), so.optString("link"), episodes))
+                }
+            }
+            add(KodikAnime(obj.optString("id"), obj.optString("title"), obj.optString("originalTitle"), obj.optString("type"),
+                obj.optString("link"), obj.optString("year"), obj.optString("translation"), obj.optString("episodesCount"),
+                obj.optString("screenshot"), seasons))
+        }
+    }
 } catch (_: Exception) { emptyList() }
