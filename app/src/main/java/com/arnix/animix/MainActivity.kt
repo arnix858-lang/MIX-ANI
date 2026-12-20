@@ -68,6 +68,8 @@ fun MixAniApp(tokenStore: TokenStore) {
     var page by remember { mutableStateOf("home") }
     var selectedAnime by remember { mutableStateOf<KodikAnime?>(null) }
     var selectedUrl by remember { mutableStateOf<String?>(null) }
+    var resolvingStream by remember { mutableStateOf(false) }
+    var playerStatus by remember { mutableStateOf("") }
     var favorites by remember { mutableStateOf(loadSaved(prefs, "favorites")) }
     var history by remember { mutableStateOf(loadSaved(prefs, "history")) }
     val scope = rememberCoroutineScope()
@@ -75,13 +77,25 @@ fun MixAniApp(tokenStore: TokenStore) {
 
     fun openPlayer(url: String) {
         if (url.isBlank()) { error = "Ссылка на серию отсутствует."; return }
-        selectedUrl = if (url.startsWith("//")) "https:$url" else url.trim()
+        selectedUrl = null
+        resolvingStream = true
+        playerStatus = "Ищу прямой HLS / M3U8-поток..."
         page = "player"
         val anime = selectedAnime
         if (anime != null) {
             val updated = (listOf(anime.id) + history.filterNot { it == anime.id }).take(30)
             history = updated
             prefs.edit().putString("history", JSONArray(updated).toString()).apply()
+        }
+        scope.launch {
+            try {
+                selectedUrl = KodikStreamResolver().resolve(url)
+                playerStatus = ""
+            } catch (e: Exception) {
+                playerStatus = e.message ?: "Не удалось получить прямой поток."
+            } finally {
+                resolvingStream = false
+            }
         }
     }
 
@@ -135,15 +149,18 @@ fun MixAniApp(tokenStore: TokenStore) {
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
                 when (page) {
                     "player" -> {
-                        selectedUrl?.let { url ->
-                            if (url.looksLikeHls()) {
-                                MixAniVideoPlayer(url)
-                            } else {
-                                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Text("Ссылка серии не является прямым M3U8-потоком.", color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold)
-                                    Text("Kodik вернул страницу или embed-ссылку, а не видеофайл. ExoPlayer не воспроизводит HTML-страницы. Для этого источника нужен прямой M3U8 URL.", color = Color.LightGray)
-                                    Text(url, color = Color.Gray, fontSize = 11.sp)
+                        when {
+                            resolvingStream -> Box(Modifier.fillMaxWidth().padding(36.dp), contentAlignment = Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    CircularProgressIndicator(color = Accent)
+                                    Text(playerStatus, color = Color.LightGray)
                                 }
+                            }
+                            selectedUrl != null -> MixAniVideoPlayer(selectedUrl!!)
+                            playerStatus.isNotBlank() -> Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Не удалось открыть поток", color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold)
+                                Text(playerStatus, color = Color.LightGray)
+                                Text("Плеер воспроизводит прямые HLS / M3U8-ссылки. Если сайт не раскрывает адрес потока в HTML, потребуется поддержка его отдельного API.", color = Color.Gray, fontSize = 12.sp)
                             }
                         }
                     }
