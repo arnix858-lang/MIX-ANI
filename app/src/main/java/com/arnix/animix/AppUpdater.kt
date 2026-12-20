@@ -40,7 +40,7 @@ class AppUpdater {
         }
         val code = tag.substringAfterLast(".").toIntOrNull()
             ?: tag.substringAfterLast("-").toIntOrNull() ?: 0
-        val current = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toInt()
+        val current = context.packageManager.getPackageInfo(context.packageName, 0).versionCode
         if (apkUrl.isBlank() || code <= current) null else UpdateInfo(tag, apkUrl, code)
     }
 
