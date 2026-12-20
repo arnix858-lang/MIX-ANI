@@ -30,7 +30,7 @@ class KodikStreamResolver {
 
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                throw IllegalStateException("Сайт источника вернул HTTP ${response.code}.")
+                throw IllegalStateException("Сайт источника вернул HTTP \${response.code}.")
             }
             val body = response.body?.string().orEmpty()
             val contentType = response.header("Content-Type").orEmpty()
@@ -39,13 +39,12 @@ class KodikStreamResolver {
             }
 
             val decoded = body
-                .replace("\\\\/", "/")
+                .replace("\\/", "/")
                 .replace("\\u0026", "&", ignoreCase = true)
                 .replace("&amp;", "&")
-                .replace("\\/", "/")
 
             val patterns = listOf(
-                Regex("""(?i)https?:\\?/\\?/[^"'\\s<>]+?\\.m3u8(?:\\?[^"'\\s<>]*)?"""),
+                Regex("""(?i)https?://[^"'\\s<>]+?\\.m3u8(?:\\?[^"'\\s<>]*)?"""),
                 Regex("""(?i)(?:src|file|hls|url)\\s*["']?\\s*[:=]\\s*["']([^"']+?\\.m3u8(?:\\?[^"']*)?)["']"""),
                 Regex("""(?i)["']([^"'\\s<>]+?\\.m3u8(?:\\?[^"'\\s<>]*)?)["']""")
             )
@@ -55,7 +54,7 @@ class KodikStreamResolver {
                 .map { it.groupValues.last() }
                 .mapNotNull { raw ->
                     try {
-                        val value = raw.trim().trim('"', '\'').replace("\\\\/", "/")
+                        val value = raw.trim().trim('"', '\'')
                         response.request.url.resolve(value)?.toString()
                     } catch (_: Exception) { null }
                 }
