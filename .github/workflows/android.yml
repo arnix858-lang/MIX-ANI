@@ -22,13 +22,39 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build debug APK
-        run: gradle assembleDebug
+      - name: Prepare stable signing key
+        if: ${{ secrets.MIXANI_KEYSTORE_BASE64 != '' && secrets.MIXANI_KEYSTORE_PASSWORD != '' && secrets.MIXANI_KEY_ALIAS != '' && secrets.MIXANI_KEY_PASSWORD != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.MIXANI_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/mixani-release.jks"
+          echo "MIXANI_KEYSTORE_FILE=$RUNNER_TEMP/mixani-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        if: ${{ env.MIXANI_KEYSTORE_FILE != '' }}
+        env:
+          MIXANI_KEYSTORE_PASSWORD: ${{ secrets.MIXANI_KEYSTORE_PASSWORD }}
+          MIXANI_KEY_ALIAS: ${{ secrets.MIXANI_KEY_ALIAS }}
+          MIXANI_KEY_PASSWORD: ${{ secrets.MIXANI_KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease
+          mkdir -p output
+          cp app/build/outputs/apk/release/app-release.apk output/MIX-ANI.apk
+          echo "APK_PATH=output/MIX-ANI.apk" >> "$GITHUB_ENV"
+
+      - name: Build debug APK (first setup only)
+        if: ${{ env.MIXANI_KEYSTORE_FILE == '' }}
+        run: |
+          gradle assembleDebug
+          mkdir -p output
+          cp app/build/outputs/apk/debug/app-debug.apk output/MIX-ANI.apk
+          echo "APK_PATH=output/MIX-ANI.apk" >> "$GITHUB_ENV"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: MIX-ANI-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: MIX-ANI-install
+          path: ${{ env.APK_PATH }}
 
       - name: Publish APK release for OTA
         uses: softprops/action-gh-release@v2
@@ -36,4 +62,4 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: MIX-ANI 1.0.${{ github.run_number }}
           generate_release_notes: false
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: ${{ env.APK_PATH }}
