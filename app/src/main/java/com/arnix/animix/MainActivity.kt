@@ -79,12 +79,14 @@ fun MixAniApp(tokenStore: TokenStore) {
     }
 
     fun runSearch(text: String) {
-        if (token.isBlank()) { showSettings = true; return }
+        
         if (text.isBlank()) { error = "Введите название аниме."; return }
         loading = true; error = ""; searched = true
         scope.launch {
             try {
-                results = api.search(token, text)
+                val (foundToken, foundResults) = api.searchAutomatically(text, token)
+                if (token.isBlank() || foundToken != token) { tokenStore.saveToken(foundToken); token = foundToken }
+                results = foundResults
                 saveAnimeCache(prefs, results)
                 if (results.isEmpty()) error = "Ничего не найдено."
             } catch (e: Exception) {
