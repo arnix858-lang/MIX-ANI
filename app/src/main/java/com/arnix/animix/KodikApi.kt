@@ -29,6 +29,25 @@ class KodikApi {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
+    suspend fun searchAutomatically(title: String, savedToken: String = ""): Pair<String, List<KodikAnime>> {
+        if (savedToken.isNotBlank()) {
+            try { return savedToken to search(savedToken, title) } catch (_: Exception) { }
+        }
+        val candidates = KodikTokenProvider().loadCandidates()
+        if (candidates.isEmpty()) throw IllegalStateException("В публичном списке не найдено токенов Kodik.")
+        var lastError: Exception? = null
+        for (candidate in candidates) {
+            try { return candidate to search(candidate, title) }
+            catch (e: Exception) {
+                val message = e.message.orEmpty()
+                if (message.contains("DNS", true) || message.contains("resolve host", true) ||
+                    message.contains("Unable to resolve", true) || e is java.net.UnknownHostException) throw e
+                lastError = e
+            }
+        }
+        throw IllegalStateException(lastError?.message ?: "Не найден рабочий токен Kodik.")
+    }
+
     suspend fun search(token: String, title: String): List<KodikAnime> =
         withContext(Dispatchers.IO) {
             require(token.isNotBlank()) { "Введите токен Kodik в настройках." }
@@ -42,7 +61,10 @@ class KodikApi {
                 .build()
             val request = Request.Builder().url("https://kodik-api.com/search").post(body)
                 .header("Accept", "application/json").build()
-            client.newCall(request).execute().use { response ->
+            val call = try { client.newCall(request).execute() } catch (e: java.net.UnknownHostException) {
+                throw IllegalStateException("Не удаётся найти сервер kodik-api.com. Это ошибка DNS/сети, а не токена.")
+            }
+            call.use { response ->
                 val raw = response.body?.string().orEmpty()
                 if (!response.isSuccessful) throw IllegalStateException("Kodik вернул HTTP ${response.code}. Проверьте токен.")
                 val json = JSONObject(raw)
