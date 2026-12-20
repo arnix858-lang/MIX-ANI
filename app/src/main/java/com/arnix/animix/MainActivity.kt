@@ -2,9 +2,6 @@ package com.arnix.animix
 
 import android.annotation.SuppressLint
 import android.os.Bundle
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -30,6 +27,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.DisposableEffect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -70,7 +75,7 @@ fun MixAniApp(tokenStore: TokenStore) {
 
     fun openPlayer(url: String) {
         if (url.isBlank()) { error = "Ссылка на серию отсутствует."; return }
-        selectedUrl = if (url.startsWith("//")) "https:$url" else url
+        selectedUrl = if (url.startsWith("//")) "https:$url" else url.trim()
         page = "player"
         val anime = selectedAnime
         if (anime != null) {
@@ -130,8 +135,17 @@ fun MixAniApp(tokenStore: TokenStore) {
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp)) {
                 when (page) {
                     "player" -> {
-                        Text("Если Kodik не открывает видео, это может зависеть от доступности плеера или региона.", color = Color.LightGray, fontSize = 12.sp)
-                        selectedUrl?.let { PlayerWebView(it) }
+                        selectedUrl?.let { url ->
+                            if (url.looksLikeHls()) {
+                                MixAniVideoPlayer(url)
+                            } else {
+                                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text("Ссылка серии не является прямым M3U8-потоком.", color = Color(0xFFFFB74D), fontWeight = FontWeight.Bold)
+                                    Text("Kodik вернул страницу или embed-ссылку, а не видеофайл. ExoPlayer не воспроизводит HTML-страницы. Для этого источника нужен прямой M3U8 URL.", color = Color.LightGray)
+                                    Text(url, color = Color.Gray, fontSize = 11.sp)
+                                }
+                            }
+                        }
                     }
                     "details" -> selectedAnime?.let { anime ->
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -251,20 +265,47 @@ fun AnimeCard(anime: KodikAnime, onClick: () -> Unit) {
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+private fun String.looksLikeHls(): Boolean {
+    val clean = substringBefore("#")
+    return clean.contains(".m3u8", ignoreCase = true)
+}
+
 @Composable
-fun PlayerWebView(url: String) {
-    AndroidView(factory = { ctx ->
-        WebView(ctx).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            webChromeClient = WebChromeClient()
-            webViewClient = WebViewClient()
-            setBackgroundColor(android.graphics.Color.BLACK)
-            loadUrl(url)
+fun MixAniVideoPlayer(url: String) {
+    val context = LocalContext.current
+    var playbackError by remember(url) { mutableStateOf<String?>(null) }
+    val player = remember(url) {
+        ExoPlayer.Builder(context).build().apply {
+            setMediaItem(MediaItem.fromUri(url))
+            playWhenReady = true
+            prepare()
+            addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    playbackError = when (error.errorCode) {
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Проблема с интернет-соединением."
+                        PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "Формат потока не поддерживается."
+                        else -> "Не удалось воспроизвести поток: " + error.errorCodeName
+                    }
+                }
+            })
         }
-    }, update = { view -> if (view.tag != url) { view.tag = url; view.loadUrl(url) } }, modifier = Modifier.fillMaxSize())
+    }
+    DisposableEffect(player) { onDispose { player.release() } }
+    Column(Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx -> PlayerView(ctx).apply {
+                this.player = player
+                useController = true
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            } },
+            update = { it.player = player },
+            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)
+        )
+        playbackError?.let { Text(it, color = Color(0xFFFF8A80), modifier = Modifier.padding(12.dp)) }
+        Text("Видеоплеер MIX-ANI • HLS / M3U8", color = Color.LightGray, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+    }
 }
 
 private fun loadSaved(prefs: android.content.SharedPreferences, key: String): List<String> = try {
